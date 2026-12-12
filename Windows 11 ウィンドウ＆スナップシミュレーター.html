@@ -1,0 +1,2216 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Windows 11 ウィンドウ＆スナップシミュレーター</title>
+  <style>
+    :root {
+      --desktop-bg: radial-gradient(circle at 18% 18%, #dbeafe 0%, #e0f2fe 42%, #f1f5f9 78%, #e2e8f0 100%);
+      --win-bg: rgba(255, 255, 255, 0.95);
+      --win-border: rgba(15, 23, 42, 0.16);
+      --win-border-strong: rgba(15, 23, 42, 0.28);
+      --win-text: #0f172a;
+      --win-muted: #475569;
+      --win-accent: #0067c0;
+      --win-danger: #c42b1c;
+      --taskbar-h: 48px;
+      --dpi-scale: 1;
+      --hittest-x: -14px;
+      --hittest-y: 10px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", "Inter", sans-serif;
+      color: var(--win-text);
+      background: var(--desktop-bg);
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Top Control Bar & Status Chips: intentionally low z-index so open windows render on top ("表") */
+    .top-bar {
+      position: fixed;
+      top: 8px;
+      left: 10px;
+      right: 10px;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .top-bar > * {
+      pointer-events: auto;
+      position: relative;
+      z-index: 5;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--win-border);
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      color: var(--win-text);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+      transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: #ffffff;
+      border-color: var(--win-border-strong);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    .btn-primary {
+      background: var(--win-accent);
+      border-color: var(--win-accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #005a9e;
+      border-color: #005a9e;
+    }
+
+    .btn-warn {
+      background: #fef2f2;
+      border-color: #dc2626;
+      color: #b91c1c;
+    }
+
+    .btn-hang {
+      background: #fffbeb;
+      border-color: #d97706;
+      color: #92400e;
+    }
+
+    .btn-hang:hover:not(:disabled) {
+      background: #fef3c7;
+    }
+
+    .dpi-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 30px;
+      padding: 0 8px;
+      border-radius: 8px;
+      border: 1px solid var(--win-border);
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .dpi-select {
+      height: 22px;
+      border-radius: 6px;
+      border: 1px solid var(--win-border-strong);
+      background: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 0 4px;
+      cursor: pointer;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--win-border);
+      background: rgba(255, 255, 255, 0.88);
+      color: var(--win-muted);
+      font-size: 11px;
+      font-weight: 600;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Desktop & Window Layer: above top bar so overlapping windows sit in front ("表") */
+    #desktop {
+      position: fixed;
+      inset: 0 0 var(--taskbar-h) 0;
+      overflow: hidden;
+      z-index: 50;
+      pointer-events: none;
+    }
+
+    #windowsContainer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    #snapGhost {
+      position: fixed;
+      z-index: 55;
+      pointer-events: none;
+      opacity: 0;
+      border-radius: 10px;
+      border: 1.5px solid rgba(0, 103, 192, 0.65);
+      background: rgba(0, 103, 192, 0.16);
+      backdrop-filter: blur(4px);
+      transition: opacity 0.12s ease, left 0.1s ease, top 0.1s ease, width 0.1s ease, height 0.1s ease;
+    }
+
+    .win11-window {
+      position: fixed;
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      background: var(--win-bg);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--win-border-strong);
+      border-radius: 12px;
+      box-shadow: 0 20px 44px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.08);
+      overflow: hidden;
+    }
+
+    .win11-window.is-snapped {
+      border-radius: 0;
+    }
+
+    .touch-lock {
+      touch-action: none;
+    }
+
+    /* DPI Mismatch Font Blur (applies to native & custom windows, never to Snap Layouts popup) */
+    .win11-window.is-dpi-blur .title-bar,
+    .win11-window.is-dpi-blur .window-body,
+    .win11-window.is-dpi-blur .hang-overlay-bar {
+      filter: blur(0.65px);
+      text-shadow: 0.6px 0 0.8px rgba(239, 68, 68, 0.25), -0.6px 0 0.8px rgba(59, 130, 246, 0.25);
+    }
+
+    /* Mode 2: Exposed Native Top Strip (no icon, no title, no minimize/maximize/close buttons) */
+    .hang-exposed-strip {
+      display: none;
+      height: 22px;
+      min-height: 22px;
+      width: 100%;
+      background: linear-gradient(180deg, #dce3ed 0%, #eef2f7 70%, #f8fafc 100%);
+      border-bottom: 1px solid rgba(15, 23, 42, 0.26);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+      cursor: grab;
+      z-index: 25;
+    }
+
+    .win11-window.is-hang-exposed .hang-exposed-strip {
+      display: block;
+    }
+
+    /* Mode 1: Overlaid Native Title Bar (when using custom title bar) */
+    .hang-overlay-bar {
+      display: none;
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 38px;
+      z-index: 35;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px 0 10px;
+      gap: 8px;
+      background: #f8fafc;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.25);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+      cursor: grab;
+    }
+
+    .win11-window.is-hang-overlay .hang-overlay-bar {
+      display: flex;
+    }
+
+    /* Primary Title Bar (Standard Native or Custom) */
+    .title-bar {
+      height: 38px;
+      min-height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px 0 10px;
+      gap: 8px;
+      background: rgba(248, 250, 252, 0.96);
+      border-bottom: 1px solid var(--win-border);
+      cursor: grab;
+      position: relative;
+      z-index: 10;
+    }
+
+    .title-bar:active {
+      cursor: grabbing;
+    }
+
+    .title-bar.is-custom {
+      height: 44px;
+      min-height: 44px;
+      padding: 0 8px 0 12px;
+      background: linear-gradient(90deg, rgba(0, 103, 192, 0.14) 0%, rgba(241, 245, 249, 0.97) 48%, rgba(224, 242, 254, 0.96) 100%);
+      border-bottom: 1px solid rgba(0, 103, 192, 0.24);
+    }
+
+    .title-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .sys-icon-btn {
+      width: 24px;
+      height: 24px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--win-accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      padding: 0;
+    }
+
+    .sys-icon-btn:hover {
+      background: rgba(15, 23, 42, 0.06);
+    }
+
+    .custom-badge {
+      display: none;
+      align-items: center;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(0, 103, 192, 0.14);
+      color: var(--win-accent);
+      border: 1px solid rgba(0, 103, 192, 0.28);
+      flex-shrink: 0;
+    }
+
+    .title-bar.is-custom .custom-badge {
+      display: inline-flex;
+    }
+
+    .title-text {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--win-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .caption-controls {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+      position: relative;
+    }
+
+    .pill-switch {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 3px 8px;
+      margin-right: 4px;
+      border-radius: 6px;
+      border: 1px solid var(--win-border);
+      background: rgba(255, 255, 255, 0.85);
+      color: var(--win-text);
+      cursor: pointer;
+    }
+
+    .pill-switch:hover {
+      background: #ffffff;
+      border-color: var(--win-accent);
+      color: var(--win-accent);
+    }
+
+    .cap-btn {
+      position: relative;
+      width: 34px;
+      height: 28px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--win-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: background-color 0.12s ease, color 0.12s ease, transform 0.1s ease;
+    }
+
+    .cap-btn:hover {
+      background: rgba(15, 23, 42, 0.08);
+    }
+
+    .cap-btn.cap-close:hover {
+      background: var(--win-danger);
+      color: #ffffff;
+    }
+
+    /* Native Title Bar Not-Responding State (no separate overlay bar):
+       Maximize grayed out/disabled, Close in active red state */
+    .win11-window.is-frozen-native .cap-max,
+    .cap-btn.is-max-disabled {
+      color: #94a3b8 !important;
+      opacity: 0.42 !important;
+      cursor: not-allowed !important;
+      background: transparent !important;
+      pointer-events: none;
+    }
+
+    .win11-window.is-frozen-native .cap-close,
+    .win11-window.is-frozen-native .cap-close:hover,
+    .cap-btn.is-close-red {
+      background: var(--win-danger) !important;
+      color: #ffffff !important;
+    }
+
+    /* Hit-Test Offset ("ヒットテストズレ") on Custom Title Bar during DPI Mismatch */
+    .title-bar.is-custom.is-hittest-shifted .cap-btn {
+      transform: translate(var(--hittest-x), var(--hittest-y));
+    }
+
+    .title-bar.is-custom.is-hittest-shifted .cap-btn .cap-visual {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transform: translate(calc(var(--hittest-x) * -1), calc(var(--hittest-y) * -1));
+      pointer-events: none;
+    }
+
+    .title-bar.is-custom.is-hittest-shifted .cap-btn::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border: 1.5px dashed rgba(220, 38, 38, 0.72);
+      border-radius: 5px;
+      opacity: 0.35;
+      pointer-events: none;
+    }
+
+    .title-bar.is-custom.is-hittest-shifted .cap-btn:hover::after,
+    .title-bar.is-custom.is-hittest-shifted .cap-btn:active::after {
+      opacity: 1;
+      background: rgba(220, 38, 38, 0.12);
+    }
+
+    /* Frosted Veil when Not Responding ("白く曇る") */
+    .hang-veil {
+      display: none;
+      position: absolute;
+      top: 38px;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 30;
+      cursor: wait;
+      background: rgba(255, 255, 255, 0.04);
+      transition: background-color 0.22s ease, backdrop-filter 0.22s ease;
+    }
+
+    .title-bar.is-custom ~ .hang-veil {
+      top: 44px;
+    }
+
+    .win11-window.is-hang-exposed .hang-veil {
+      top: 66px;
+    }
+
+    .win11-window.is-not-responding .hang-veil {
+      display: block;
+    }
+
+    .win11-window.is-frosted .hang-veil {
+      background: rgba(255, 255, 255, 0.74);
+      backdrop-filter: blur(2px) saturate(0.3);
+    }
+
+    /* Window Body (scaled by DPI) */
+    .window-body {
+      flex: 1;
+      padding: 14px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(255, 255, 255, 0.62);
+    }
+
+    .dpi-scaled-content {
+      transform: scale(var(--dpi-scale));
+      transform-origin: top left;
+      width: calc(100% / var(--dpi-scale));
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card {
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid var(--win-border);
+      border-radius: 10px;
+      padding: 11px 13px;
+    }
+
+    .card-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .card-list {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--win-muted);
+    }
+
+    .card-list strong {
+      color: var(--win-text);
+    }
+
+    .telemetry {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.04);
+      border: 1px solid var(--win-border);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--win-muted);
+    }
+
+    /* 8-Direction Resize Handles */
+    .resize-h {
+      position: absolute;
+      z-index: 22;
+      touch-action: none;
+    }
+
+    .r-n { top: -3px; left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+    .r-s { bottom: -3px; left: 8px; right: 8px; height: 6px; cursor: ns-resize; }
+    .r-w { left: -3px; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+    .r-e { right: -3px; top: 8px; bottom: 8px; width: 6px; cursor: ew-resize; }
+    .r-nw { top: -4px; left: -4px; width: 10px; height: 10px; cursor: nwse-resize; }
+    .r-ne { top: -4px; right: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
+    .r-sw { bottom: -4px; left: -4px; width: 10px; height: 10px; cursor: nesw-resize; }
+    .r-se { bottom: -4px; right: -4px; width: 10px; height: 10px; cursor: nwse-resize; }
+
+    /* Snap Layouts Popup (ALWAYS crisp, never blurred) */
+    #snapPopup, #snapPopup * {
+      filter: none !important;
+      text-shadow: none !important;
+    }
+
+    #snapPopup {
+      position: fixed;
+      z-index: 230;
+      width: 280px;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.98);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--win-border-strong);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
+      display: none;
+    }
+
+    #snapPopup.is-open {
+      display: block;
+    }
+
+    .snap-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .snap-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      padding: 7px;
+      border-radius: 8px;
+      border: 1px solid var(--win-border);
+      background: #f8fafc;
+      cursor: pointer;
+    }
+
+    .snap-item:hover {
+      background: #eff6ff;
+      border-color: var(--win-accent);
+    }
+
+    .snap-thumb {
+      width: 100%;
+      height: 40px;
+      border-radius: 4px;
+      background: #e2e8f0;
+      padding: 3px;
+      display: grid;
+      gap: 3px;
+    }
+
+    .snap-z {
+      border-radius: 2px;
+      background: rgba(15, 23, 42, 0.18);
+    }
+
+    .snap-z.hi {
+      background: var(--win-accent);
+    }
+
+    /* System Menu */
+    #sysMenu {
+      position: fixed;
+      z-index: 220;
+      width: 224px;
+      padding: 5px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.98);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--win-border-strong);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
+      display: none;
+    }
+
+    #sysMenu.is-open {
+      display: block;
+    }
+
+    .sys-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--win-text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .sys-item:hover:not(:disabled) {
+      background: rgba(0, 103, 192, 0.1);
+      color: var(--win-accent);
+    }
+
+    .sys-item:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .sys-sep {
+      height: 1px;
+      background: var(--win-border);
+      margin: 4px 6px;
+    }
+
+    /* Win32 Dialogs (Not Responding & 10s Error Reporting) */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 240;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(15, 23, 42, 0.14);
+    }
+
+    .modal-bg.is-open {
+      display: flex;
+    }
+
+    .win-dlg {
+      width: 100%;
+      max-width: 390px;
+      border-radius: 10px;
+      background: #ffffff;
+      border: 1px solid rgba(15, 23, 42, 0.28);
+      box-shadow: 0 22px 48px rgba(15, 23, 42, 0.28);
+      overflow: hidden;
+    }
+
+    .win-dlg-head {
+      height: 32px;
+      padding: 0 8px 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #f8fafc;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.12);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .win-dlg-body {
+      padding: 18px 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .win-dlg-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #003399;
+    }
+
+    .win-dlg-desc {
+      font-size: 12px;
+      color: #475569;
+      line-height: 1.5;
+    }
+
+    .win-dlg-foot {
+      padding: 10px 16px;
+      background: #f1f5f9;
+      border-top: 1px solid rgba(15, 23, 42, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .dlg-btn {
+      min-width: 82px;
+      height: 28px;
+      padding: 0 14px;
+      border-radius: 5px;
+      border: 1px solid rgba(15, 23, 42, 0.28);
+      background: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .dlg-btn:hover {
+      background: #eff6ff;
+      border-color: var(--win-accent);
+    }
+
+    .dlg-btn.primary {
+      border-color: var(--win-accent);
+      box-shadow: inset 0 0 0 1px var(--win-accent);
+    }
+
+    .indet-track {
+      width: 100%;
+      height: 14px;
+      border-radius: 3px;
+      background: #e2e8f0;
+      border: 1px solid #cbd5e1;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .indet-bar {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 36%;
+      background: linear-gradient(90deg, rgba(6, 176, 37, 0.15), #06b025 35%, #22c55e 50%, #06b025 65%, rgba(6, 176, 37, 0.15));
+      animation: marquee 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @keyframes marquee {
+      0% { left: -38%; }
+      100% { left: 104%; }
+    }
+
+    /* Win32 Tooltip */
+    #win32Tip {
+      position: fixed;
+      z-index: 260;
+      pointer-events: none;
+      opacity: 0;
+      padding: 3px 7px;
+      border-radius: 2px;
+      background: #ffffe1;
+      color: #000000;
+      border: 1px solid #767676;
+      box-shadow: 1px 1px 3px rgba(0, 0, 0, 0.22);
+      font-size: 11px;
+      white-space: nowrap;
+      transition: opacity 0.08s ease;
+    }
+
+    /* Closed Empty State */
+    #emptyPrompt {
+      position: fixed;
+      inset: 0 0 var(--taskbar-h) 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 12;
+      pointer-events: none;
+    }
+
+    #emptyPrompt.is-visible {
+      display: flex;
+    }
+
+    .empty-card {
+      pointer-events: auto;
+      text-align: center;
+      max-width: 340px;
+      padding: 20px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--win-border-strong);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+    }
+
+    /* Taskbar */
+    .taskbar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: var(--taskbar-h);
+      z-index: 200;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      gap: 10px;
+      background: rgba(241, 245, 249, 0.92);
+      backdrop-filter: blur(20px);
+      border-top: 1px solid var(--win-border);
+    }
+
+    .taskbar-center {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .taskbar-center::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tb-app {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.7);
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .tb-app:hover {
+      background: #ffffff;
+    }
+
+    .tb-app.is-active {
+      background: #ffffff;
+      border-color: var(--win-border);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
+
+    .tb-app.is-active::after {
+      content: "";
+      position: absolute;
+      bottom: 2px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 14px;
+      height: 3px;
+      border-radius: 999px;
+      background: var(--win-accent);
+    }
+
+    .tb-clock {
+      text-align: right;
+      font-size: 11px;
+      line-height: 1.25;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <button type="button" class="btn btn-primary" data-tip="新しいウィンドウを起動" onclick="launchWindow()">新規ウィンドウ起動</button>
+    <button type="button" id="globalBarBtn" class="btn" data-tip="全ウィンドウのタイトルバーを標準（ネイティブ）／カスタム切替" onclick="toggleGlobalTitleBar()">タイトルバー: 標準（ネイティブ）</button>
+    <div class="dpi-box" data-tip="表示DPIを設定（既定 100 DPI）">
+      <span>DPI:</span>
+      <select id="dpiSelect" class="dpi-select" onchange="setDpi(Number(this.value))">
+        <option value="100" selected>100</option>
+        <option value="120">120</option>
+        <option value="125">125</option>
+        <option value="150">150</option>
+      </select>
+    </div>
+    <button type="button" id="dpiMismatchBtn" class="btn" data-tip="DPIズレを発生（フォントぼやけ＆カスタムバーのヒットテストズレ）" onclick="toggleDpiMismatch()">DPIズレ: OFF</button>
+    <button type="button" class="btn btn-hang" data-tip="応答なし(上乗せ)：カスタムバーはネイティブ上乗せ／標準バーは直接変化" onclick="triggerHangOverlay()">応答なし(上乗せ)</button>
+    <button type="button" class="btn btn-hang" data-tip="応答なし(上部露出)：文字・アイコン・➖□❌なしのネイティブ上端露出" onclick="triggerHangExposed()">応答なし(上部露出)</button>
+    <button type="button" id="recoverHangBtn" class="btn" data-tip="応答なし状態のウィンドウを応答ありに戻す" onclick="recoverFromHang()">応答ありに戻す</button>
+    <button type="button" class="btn" data-tip="スナップレイアウトを表示" onclick="toggleSnapPopup()">スナップレイアウト</button>
+    <span id="statusChip" class="status-chip">100 DPI / 表示: 1件 / 準備完了</span>
+  </div>
+
+  <div id="desktop">
+    <div id="snapGhost"></div>
+    <div id="windowsContainer"></div>
+    <div id="emptyPrompt">
+      <div class="empty-card">
+        <div style="font-size:14px;font-weight:700;margin-bottom:6px;">すべてのウィンドウが閉じられました</div>
+        <div style="font-size:12px;color:var(--win-muted);margin-bottom:14px;">下のボタンまたはタスクバーの「起動」から新しいウィンドウを開けます。</div>
+        <button type="button" class="btn btn-primary" onclick="launchWindow()">ウィンドウを起動</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Snap Layouts Popup (Always crisp, never blurred) -->
+  <div id="snapPopup" onmouseenter="clearTimeout(snapCloseTimer)" onmouseleave="scheduleSnapClose()">
+    <div style="font-size:11.5px;font-weight:700;color:var(--win-muted);">スナップ レイアウト</div>
+    <div class="snap-grid">
+      <button type="button" class="snap-item" onclick="applySnap('left-half', '左半分スナップ')">
+        <div class="snap-thumb" style="grid-template-columns:1fr 1fr;"><div class="snap-z hi"></div><div class="snap-z"></div></div>
+        <span style="font-size:10.5px;font-weight:600;">2分割（左 50%）</span>
+      </button>
+      <button type="button" class="snap-item" onclick="applySnap('right-half', '右半分スナップ')">
+        <div class="snap-thumb" style="grid-template-columns:1fr 1fr;"><div class="snap-z"></div><div class="snap-z hi"></div></div>
+        <span style="font-size:10.5px;font-weight:600;">2分割（右 50%）</span>
+      </button>
+      <button type="button" class="snap-item" onclick="applySnap('left-60', '左60%スナップ')">
+        <div class="snap-thumb" style="grid-template-columns:3fr 2fr;"><div class="snap-z hi"></div><div class="snap-z"></div></div>
+        <span style="font-size:10.5px;font-weight:600;">優先分割（左 60%）</span>
+      </button>
+      <button type="button" class="snap-item" onclick="applySnap('right-40', '右40%スナップ')">
+        <div class="snap-thumb" style="grid-template-columns:3fr 2fr;"><div class="snap-z"></div><div class="snap-z hi"></div></div>
+        <span style="font-size:10.5px;font-weight:600;">優先分割（右 40%）</span>
+      </button>
+      <button type="button" class="snap-item" onclick="applySnap('center-third', '3列中央スナップ')">
+        <div class="snap-thumb" style="grid-template-columns:1fr 1fr 1fr;"><div class="snap-z"></div><div class="snap-z hi"></div><div class="snap-z"></div></div>
+        <span style="font-size:10.5px;font-weight:600;">3列（中央 1/3）</span>
+      </button>
+      <button type="button" class="snap-item" onclick="applySnap('bottom-right', '右下4分割スナップ')">
+        <div class="snap-thumb" style="grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;"><div class="snap-z"></div><div class="snap-z"></div><div class="snap-z"></div><div class="snap-z hi"></div></div>
+        <span style="font-size:10.5px;font-weight:600;">4分割（右下 1/4）</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Window System Menu -->
+  <div id="sysMenu" role="menu">
+    <button type="button" id="smRestore" class="sys-item" onclick="smAction('restore')"><span>元のサイズに戻す</span><span style="font-size:10px;color:var(--win-muted);">Restore</span></button>
+    <button type="button" id="smMove" class="sys-item" onclick="smAction('move')"><span>移動</span><span style="font-size:10px;color:var(--win-muted);">Move</span></button>
+    <button type="button" id="smSize" class="sys-item" onclick="smAction('size')"><span>サイズ変更</span><span style="font-size:10px;color:var(--win-muted);">Size</span></button>
+    <button type="button" id="smMin" class="sys-item" onclick="smAction('min')"><span>最小化</span><span style="font-size:10px;color:var(--win-muted);">Minimize</span></button>
+    <button type="button" id="smMax" class="sys-item" onclick="smAction('max')"><span>最大化</span><span style="font-size:10px;color:var(--win-muted);">Maximize</span></button>
+    <div class="sys-sep"></div>
+    <button type="button" class="sys-item" onclick="smAction('close')"><span>閉じる</span><span style="font-size:10px;color:var(--win-muted);">Alt+F4</span></button>
+  </div>
+
+  <!-- Not Responding Dialog -->
+  <div id="nrModal" class="modal-bg" role="dialog" aria-modal="true">
+    <div class="win-dlg">
+      <div class="win-dlg-head">
+        <span id="nrDlgTitle">Microsoft Windows</span>
+        <button type="button" class="cap-btn cap-close" style="width:26px;height:24px;" onclick="waitHungWindow()">✕</button>
+      </div>
+      <div class="win-dlg-body">
+        <div id="nrDlgHeadline" class="win-dlg-title">エクスプローラーは応答していません。</div>
+        <div class="win-dlg-desc">プログラムを終了すると、保存されていない情報が失われる可能性があります。プログラムが応答するまで待機するには、[待機] をクリックしてください。</div>
+      </div>
+      <div class="win-dlg-foot">
+        <button type="button" class="dlg-btn primary" onclick="endHungWindow()">終了</button>
+        <button type="button" class="dlg-btn" onclick="waitHungWindow()">待機</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Windows Error Reporting Dialog (10s Indeterminate Progress) -->
+  <div id="werModal" class="modal-bg" role="dialog" aria-modal="true">
+    <div class="win-dlg">
+      <div class="win-dlg-head"><span id="werDlgTitle">Microsoft Windows</span></div>
+      <div class="win-dlg-body">
+        <div class="win-dlg-title">Windowsの問題をMicrosoftに報告しています</div>
+        <div id="werDlgDesc" class="win-dlg-desc">問題に関する情報を収集しています... 完了まで約10秒かかります。</div>
+        <div class="indet-track"><div class="indet-bar"></div></div>
+      </div>
+      <div class="win-dlg-foot">
+        <span id="werCountdown" style="font-size:11px;color:#64748b;margin-right:auto;">残り 10 秒で自動終了</span>
+        <button type="button" class="dlg-btn" onclick="finishWerNow()">キャンセル</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="win32Tip" role="tooltip"></div>
+
+  <!-- Taskbar -->
+  <div class="taskbar">
+    <div class="taskbar-center">
+      <button type="button" class="btn btn-primary" data-tip="新しいウィンドウを起動" onclick="launchWindow()">起動</button>
+      <div id="tbList" style="display:flex;align-items:center;gap:6px;"></div>
+    </div>
+    <div id="tbClock" class="tb-clock">00:00<br>2026/01/01</div>
+  </div>
+
+  <script>
+    const MIN_W = 300;
+    const MIN_H = 220;
+    const EDGE_PX = 18;
+    const TASKBAR_H = 48;
+    const BASE_WIN_Z = 65;
+
+    const windowsContainer = document.getElementById('windowsContainer');
+    const ghostEl = document.getElementById('snapGhost');
+    const snapPopup = document.getElementById('snapPopup');
+    const sysMenu = document.getElementById('sysMenu');
+    const nrModal = document.getElementById('nrModal');
+    const werModal = document.getElementById('werModal');
+    const tipEl = document.getElementById('win32Tip');
+    const emptyPrompt = document.getElementById('emptyPrompt');
+
+    const APPS = [
+      { name: 'エクスプローラー', sub: 'Windows 11 ウィンドウ管理' },
+      { name: 'メモ帳', sub: 'DPIズレ＆カスタムタイトルバー検証' },
+      { name: 'タスク マネージャー', sub: 'マルチタスク＆応答なし検証' },
+      { name: '設定', sub: 'スナップ＆システムメニュー' }
+    ];
+
+    let seqCounter = 1;
+    let zCounter = BASE_WIN_Z;
+
+    const state = {
+      windows: [],
+      activeId: null,
+      globalCustomBar: false,
+      dpi: 100,
+      dpiMismatch: false,
+      snapTargetId: null,
+      sysTargetId: null,
+      nrTargetId: null,
+      werTargetId: null,
+      werTimeout: null,
+      werInterval: null,
+      lastMsg: '準備完了'
+    };
+
+    let dragState = null;
+    let resizeState = null;
+    let snapOpenTimer = null;
+    let snapCloseTimer = null;
+    let maxHoldTimer = null;
+    let suppressMaxClick = false;
+    let tipTimer = null;
+    let tipTarget = null;
+
+    const easeOut = (t) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
+    const easeIn = (t) => Math.pow(Math.max(0, Math.min(1, t)), 2.2);
+    const getVP = () => ({ w: Math.max(320, window.innerWidth), h: Math.max(240, window.innerHeight - TASKBAR_H) });
+    const getWin = (id) => state.windows.find((w) => w.id === id) || null;
+    const getActiveWin = () => {
+      const a = getWin(state.activeId);
+      if (a && a.status === 'open') return a;
+      const open = state.windows.filter((w) => w.status === 'open').sort((x, y) => y.z - x.z);
+      return open[0] || null;
+    };
+
+    function focusWin(id) {
+      const w = getWin(id);
+      if (!w || w.status !== 'open') return;
+      if (state.activeId === w.id && w.z === zCounter) return;
+      w.z = Math.max(BASE_WIN_Z + 1, ++zCounter);
+      state.activeId = w.id;
+      renderAll();
+    }
+
+    function createWin(customBar) {
+      const idx = seqCounter++;
+      const app = APPS[(idx - 1) % APPS.length];
+      const vp = getVP();
+      const off = ((idx - 1) % 5) * 24;
+      const width = Math.min(540, Math.max(MIN_W, vp.w - 36));
+      const height = Math.min(350, Math.max(MIN_H, vp.h - 90));
+      const x = Math.max(10, Math.min(vp.w - width - 10, 90 + off));
+      const y = Math.max(52, Math.min(vp.h - height - 10, 64 + off));
+
+      return {
+        id: `win-${idx}`,
+        seq: idx,
+        appName: app.name,
+        title: `${app.name} #${idx} — ${app.sub}`,
+        status: 'open',
+        customTitleBar: typeof customBar === 'boolean' ? customBar : state.globalCustomBar,
+        hangMode: 'none', // 'none' | 'overlay' | 'exposed'
+        isFrosted: false,
+        tapCount: 0,
+        lastTapTime: 0,
+        x,
+        y,
+        width,
+        height,
+        z: Math.max(BASE_WIN_Z + 1, ++zCounter),
+        snap: 'none',
+        restore: { x, y, width, height },
+        rafId: null,
+        isAnimHide: false,
+        sysTapTimer: null,
+        sysDown: null,
+        lastSysTap: 0
+      };
+    }
+
+    function ensureEl(w) {
+      let el = document.getElementById(w.id);
+      if (el) return el;
+
+      el = document.createElement('div');
+      el.id = w.id;
+      el.className = 'win11-window';
+      el.innerHTML = `
+        <div class="resize-h r-n" data-dir="n"></div>
+        <div class="resize-h r-s" data-dir="s"></div>
+        <div class="resize-h r-w" data-dir="w"></div>
+        <div class="resize-h r-e" data-dir="e"></div>
+        <div class="resize-h r-nw" data-dir="nw"></div>
+        <div class="resize-h r-ne" data-dir="ne"></div>
+        <div class="resize-h r-sw" data-dir="sw"></div>
+        <div class="resize-h r-se" data-dir="se"></div>
+
+        <!-- Mode 1 Overlay Native Title Bar (used when Custom Title Bar is active) -->
+        <div class="hang-overlay-bar touch-lock" data-role="overlayBar">
+          <div class="title-left">
+            <span class="sys-icon-btn" style="cursor:default;">
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5v-11zM5 8h10V5H5v3zm0 2v5.5h4.5V10H5zm6.5 0v5.5H15V10h-3.5z"/></svg>
+            </span>
+            <span class="title-text" data-role="overlayTitle"></span>
+          </div>
+          <div class="caption-controls">
+            <button type="button" class="cap-btn" data-role="ovMin" aria-label="最小化"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8.5h10"/></svg></button>
+            <button type="button" class="cap-btn is-max-disabled" disabled aria-label="最大化無効"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/></svg></button>
+            <button type="button" class="cap-btn is-close-red" data-role="ovClose" aria-label="閉じる"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+          </div>
+        </div>
+
+        <!-- Mode 2 Exposed Native Top Strip (no icon, no title, no minimize/maximize/close buttons) -->
+        <div class="hang-exposed-strip touch-lock" data-role="exposedStrip"></div>
+
+        <!-- Primary Title Bar (Standard Native or Custom) -->
+        <div class="title-bar touch-lock" data-role="titleBar">
+          <div class="title-left">
+            <button type="button" class="sys-icon-btn touch-lock" data-role="sysIcon" data-tip="システム メニュー" aria-label="システム メニュー">
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor"><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5v-11zM5 8h10V5H5v3zm0 2v5.5h4.5V10H5zm6.5 0v5.5H15V10h-3.5z"/></svg>
+            </button>
+            <span class="custom-badge">CUSTOM</span>
+            <span class="title-text" data-role="titleText"></span>
+          </div>
+          <div class="caption-controls" data-role="captions">
+            <button type="button" class="pill-switch" data-role="barToggle" data-tip="このウィンドウのタイトルバー切替">カスタムへ</button>
+            <button type="button" class="cap-btn cap-min" data-role="minBtn" data-tip="最小化" aria-label="最小化">
+              <span class="cap-visual"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8.5h10"/></svg></span>
+            </button>
+            <div data-role="maxWrap">
+              <button type="button" class="cap-btn cap-max" data-role="maxBtn" data-tip="最大化" aria-label="最大化">
+                <span class="cap-visual"><svg data-role="maxSvg" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/></svg></span>
+              </button>
+            </div>
+            <button type="button" class="cap-btn cap-close" data-role="closeBtn" data-tip="閉じる" aria-label="閉じる">
+              <span class="cap-visual"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Frozen Frosted Overlay -->
+        <div class="hang-veil" data-role="hangVeil"></div>
+
+        <!-- Body -->
+        <div class="window-body">
+          <div class="dpi-scaled-content">
+            <div class="card">
+              <div class="card-title">Windows 11 ウィンドウ＆スナップ検証</div>
+              <ul class="card-list">
+                <li><strong>標準（ネイティブ）バーの応答なし</strong>：上乗せバーなしでネイティブバー自体に「（応答なし）」が付き、<strong>最大化グレーアウト・❌ボタン赤化</strong>、さらに<strong>最小化・最大化・閉じるのウィンドウアニメーションが一旦遮断</strong>されます。</li>
+                <li><strong>カスタムバーの応答なし</strong>：「上乗せ」ではネイティブバーが上乗せされ、「上部露出」ではアイコン・タイトル・➖□❌なしのネイティブ上端が出ます。<strong>4回連続タップ</strong>で即<strong>強制終了</strong>します。</li>
+                <li><strong>DPIズレ</strong>：ネイティブでもフォントがぼやけ、カスタムバーでは<strong>ヒットテストズレ</strong>（点線枠が実際の判定位置）が発生します。スナップレイアウトは常に鮮明です。</li>
+              </ul>
+            </div>
+            <div class="telemetry">
+              <span data-role="bounds"></span>
+              <span data-role="info"></span>
+            </div>
+          </div>
+        </div>
+      `;
+
+      windowsContainer.appendChild(el);
+      bindWindowEvents(el, w.id);
+      bindTips(el);
+      return el;
+    }
+
+    function bindWindowEvents(el, id) {
+      el.addEventListener('pointerdown', () => focusWin(id), { capture: true });
+
+      el.querySelectorAll('.resize-h').forEach((h) => {
+        h.addEventListener('pointerdown', (e) => startResize(e, id, h.dataset.dir));
+      });
+
+      const titleBar = el.querySelector('[data-role="titleBar"]');
+      titleBar.addEventListener('pointerdown', (e) => startDrag(e, id));
+      titleBar.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('button')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openSysMenu(e.clientX, e.clientY, id);
+      });
+      titleBar.addEventListener('dblclick', (e) => {
+        if (e.target.closest('button')) return;
+        const w = getWin(id);
+        if (w && w.hangMode === 'none') toggleMaxRestore(id);
+      });
+
+      const sysIcon = el.querySelector('[data-role="sysIcon"]');
+      sysIcon.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.stopPropagation();
+        hideTip();
+        const w = getWin(id);
+        if (w) w.sysDown = { x: e.clientX, y: e.clientY };
+      });
+      sysIcon.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        const w = getWin(id);
+        if (!w || !w.sysDown) return;
+        const d = Math.hypot(e.clientX - w.sysDown.x, e.clientY - w.sysDown.y);
+        w.sysDown = null;
+        if (d > 14) return;
+        const now = performance.now();
+        if (w.lastSysTap > 0 && now - w.lastSysTap <= 300) {
+          clearTimeout(w.sysTapTimer);
+          w.sysTapTimer = null;
+          w.lastSysTap = 0;
+          closePopups();
+          closeWin(id);
+          return;
+        }
+        w.lastSysTap = now;
+        clearTimeout(w.sysTapTimer);
+        const wasOpen = sysMenu.classList.contains('is-open') && state.sysTargetId === id;
+        const rect = sysIcon.getBoundingClientRect();
+        w.sysTapTimer = setTimeout(() => {
+          w.sysTapTimer = null;
+          w.lastSysTap = 0;
+          if (w.status !== 'open') return;
+          wasOpen ? closeSysMenu() : openSysMenu(rect.left, rect.bottom + 4, id);
+        }, 300);
+      });
+
+      el.querySelector('[data-role="captions"]').addEventListener('pointerdown', (e) => e.stopPropagation());
+      el.querySelector('[data-role="barToggle"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const w = getWin(id);
+        if (!w) return;
+        w.customTitleBar = !w.customTitleBar;
+        state.lastMsg = `${w.appName} #${w.seq}: ${w.customTitleBar ? 'カスタム' : '標準（ネイティブ）'}バー`;
+        renderAll();
+      });
+
+      el.querySelector('[data-role="minBtn"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        minWin(id);
+      });
+
+      const maxWrap = el.querySelector('[data-role="maxWrap"]');
+      maxWrap.addEventListener('mouseenter', () => {
+        const w = getWin(id);
+        if (!w || w.hangMode !== 'none') return;
+        clearTimeout(snapCloseTimer);
+        snapOpenTimer = setTimeout(() => toggleSnapPopup(true, id), 280);
+      });
+      maxWrap.addEventListener('mouseleave', () => {
+        clearTimeout(snapOpenTimer);
+        scheduleSnapClose();
+      });
+
+      const maxBtn = el.querySelector('[data-role="maxBtn"]');
+      maxBtn.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        const w = getWin(id);
+        if (!w || w.hangMode !== 'none') return;
+        hideTip();
+        clearTimeout(maxHoldTimer);
+        suppressMaxClick = false;
+        maxHoldTimer = setTimeout(() => {
+          suppressMaxClick = true;
+          toggleSnapPopup(true, id);
+        }, 450);
+      });
+      maxBtn.addEventListener('pointerup', () => clearTimeout(maxHoldTimer));
+      maxBtn.addEventListener('pointercancel', () => clearTimeout(maxHoldTimer));
+      maxBtn.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const w = getWin(id);
+        if (w && w.hangMode === 'none') toggleSnapPopup(true, id);
+      });
+      maxBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const w = getWin(id);
+        if (!w || w.hangMode !== 'none') return;
+        if (suppressMaxClick) {
+          suppressMaxClick = false;
+          return;
+        }
+        if (snapPopup.classList.contains('is-open') && state.snapTargetId === id) {
+          toggleSnapPopup(false);
+          return;
+        }
+        toggleMaxRestore(id);
+      });
+
+      el.querySelector('[data-role="closeBtn"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const w = getWin(id);
+        if (w && w.hangMode !== 'none') {
+          forceCloseWin(id, '応答なしウィンドウの閉じるボタンから強制終了');
+        } else {
+          closeWin(id);
+        }
+      });
+
+      el.querySelector('[data-role="overlayBar"]').addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('button')) startDrag(e, id);
+      });
+      el.querySelector('[data-role="ovMin"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        minWin(id);
+      });
+      el.querySelector('[data-role="ovClose"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        forceCloseWin(id, '上乗せネイティブバーの閉じるボタンから強制終了');
+      });
+      el.querySelector('[data-role="exposedStrip"]').addEventListener('pointerdown', (e) => startDrag(e, id));
+
+      el.querySelector('[data-role="hangVeil"]').addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        focusWin(id);
+        handleFrozenTap(id);
+      });
+    }
+
+    function renderWin(w) {
+      const el = ensureEl(w);
+      el.style.zIndex = String(Math.max(BASE_WIN_Z + 1, w.z));
+
+      if (w.status !== 'open') {
+        if (!w.isAnimHide) el.style.display = 'none';
+      } else {
+        el.style.display = 'flex';
+        el.classList.toggle('is-snapped', w.snap !== 'none');
+        el.style.left = `${Math.round(w.x)}px`;
+        el.style.top = `${Math.round(w.y)}px`;
+        el.style.width = `${Math.round(w.width)}px`;
+        el.style.height = `${Math.round(w.height)}px`;
+      }
+
+      const isHung = w.hangMode !== 'none';
+      const isNativeFrozen = isHung && !w.customTitleBar;
+      const isCustomOverlay = isHung && w.customTitleBar && w.hangMode === 'overlay';
+      const isCustomExposed = isHung && w.customTitleBar && w.hangMode === 'exposed';
+
+      el.classList.toggle('is-not-responding', isHung);
+      el.classList.toggle('is-frozen-native', isNativeFrozen);
+      el.classList.toggle('is-hang-overlay', isCustomOverlay);
+      el.classList.toggle('is-hang-exposed', isCustomExposed);
+      el.classList.toggle('is-frosted', Boolean(w.isFrosted));
+      el.classList.toggle('is-dpi-blur', Boolean(state.dpiMismatch));
+
+      const titleBar = el.querySelector('[data-role="titleBar"]');
+      titleBar.classList.toggle('is-custom', Boolean(w.customTitleBar));
+      titleBar.classList.toggle('is-hittest-shifted', Boolean(w.customTitleBar && state.dpiMismatch));
+
+      const barToggle = el.querySelector('[data-role="barToggle"]');
+      barToggle.textContent = w.customTitleBar ? '標準へ' : 'カスタムへ';
+
+      const displayTitle = isHung ? `（応答なし）${w.title}` : w.title;
+      el.querySelector('[data-role="titleText"]').textContent = displayTitle;
+      el.querySelector('[data-role="overlayTitle"]').textContent = `（応答なし）${w.title}`;
+
+      const maxBtn = el.querySelector('[data-role="maxBtn"]');
+      const maxSvg = el.querySelector('[data-role="maxSvg"]');
+      const isMax = w.snap === 'maximized';
+      maxBtn.disabled = isNativeFrozen;
+      maxBtn.setAttribute('data-tip', isMax ? '元のサイズに戻す' : '最大化');
+      maxSvg.innerHTML = isMax
+        ? '<path d="M5 3.5h7.5A1.5 1.5 0 0 1 14 5v7.5"/><rect x="2.5" y="5.5" width="8.5" height="8.5" rx="1.2"/>'
+        : '<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/>';
+
+      el.querySelector('[data-role="bounds"]').textContent = `x:${Math.round(w.x)} y:${Math.round(w.y)} ${Math.round(w.width)}×${Math.round(w.height)}`;
+      el.querySelector('[data-role="info"]').textContent =
+        `${w.customTitleBar ? 'カスタムバー' : '標準(ネイティブ)バー'} / ${state.dpi}DPI${state.dpiMismatch ? ' (ズレ発生中)' : ''}${isHung ? ' / アニメ遮断中' : ''}`;
+    }
+
+    function renderAll() {
+      document.documentElement.style.setProperty('--dpi-scale', String((state.dpi / 100).toFixed(2)));
+      document.getElementById('globalBarBtn').textContent = state.globalCustomBar
+        ? 'タイトルバー: カスタム'
+        : 'タイトルバー: 標準（ネイティブ）';
+
+      const mmBtn = document.getElementById('dpiMismatchBtn');
+      mmBtn.textContent = state.dpiMismatch ? 'DPIズレ: ON' : 'DPIズレ: OFF';
+      mmBtn.classList.toggle('btn-warn', state.dpiMismatch);
+
+      const hasAnyHung = state.windows.some((w) => w.status !== 'closed' && w.hangMode !== 'none');
+      const recoverBtn = document.getElementById('recoverHangBtn');
+      if (recoverBtn) {
+        recoverBtn.disabled = !hasAnyHung;
+        recoverBtn.style.opacity = hasAnyHung ? '1' : '0.55';
+        recoverBtn.classList.toggle('btn-primary', hasAnyHung);
+      }
+
+      state.windows.forEach(renderWin);
+
+      const openWins = state.windows.filter((w) => w.status === 'open');
+      const minWins = state.windows.filter((w) => w.status === 'minimized');
+      emptyPrompt.classList.toggle('is-visible', openWins.length === 0 && minWins.length === 0);
+
+      const tbList = document.getElementById('tbList');
+      tbList.innerHTML = '';
+      state.windows.forEach((w) => {
+        if (w.status === 'closed') return;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `tb-app${w.status === 'open' && state.activeId === w.id ? ' is-active' : ''}`;
+        b.textContent = `${w.hangMode !== 'none' ? '（応答なし）' : ''}#${w.seq} ${w.appName}`;
+        b.onclick = () => {
+          if (w.status === 'open' && state.activeId === w.id) minWin(w.id);
+          else restoreWin(w.id);
+        };
+        tbList.appendChild(b);
+      });
+
+      document.getElementById('statusChip').textContent =
+        `${state.dpi} DPI${state.dpiMismatch ? ' (ズレON)' : ''} / 表示:${openWins.length} 最小化:${minWins.length} / ${state.lastMsg}`;
+    }
+
+    function launchWindow() {
+      closePopups();
+      const w = createWin(state.globalCustomBar);
+      state.windows.push(w);
+      state.activeId = w.id;
+      state.lastMsg = `${w.appName} #${w.seq} を起動`;
+      renderAll();
+      animOpen(w);
+    }
+
+    function toggleGlobalTitleBar() {
+      state.globalCustomBar = !state.globalCustomBar;
+      state.windows.forEach((w) => {
+        w.customTitleBar = state.globalCustomBar;
+      });
+      state.lastMsg = state.globalCustomBar
+        ? '全ウィンドウ: カスタムタイトルバー'
+        : '全ウィンドウ: 標準（ネイティブ）タイトルバー';
+      renderAll();
+    }
+
+    function setDpi(dpi) {
+      state.dpi = dpi || 100;
+      state.lastMsg = `${state.dpi} DPI に変更`;
+      renderAll();
+    }
+
+    function toggleDpiMismatch() {
+      state.dpiMismatch = !state.dpiMismatch;
+      state.lastMsg = state.dpiMismatch ? 'DPIズレ発生（ぼやけ＋カスタムバー判定ズレ）' : 'DPIズレ解除';
+      renderAll();
+    }
+
+    function triggerHangOverlay() {
+      const w = getActiveWin();
+      if (!w) return;
+      closePopups();
+      stopAnim(w);
+      w.hangMode = 'overlay';
+      w.isFrosted = false;
+      w.tapCount = 0;
+      state.lastMsg = w.customTitleBar
+        ? `${w.appName} #${w.seq}: 応答なし（ネイティブ上乗せ・最小/最大/閉アニメ遮断）`
+        : `${w.appName} #${w.seq}: 応答なし（ネイティブバー直接変化・最小/最大/閉アニメ遮断）`;
+      renderAll();
+    }
+
+    function triggerHangExposed() {
+      const w = getActiveWin();
+      if (!w) return;
+      closePopups();
+      stopAnim(w);
+      w.customTitleBar = true;
+      w.hangMode = 'exposed';
+      w.isFrosted = false;
+      w.tapCount = 0;
+      state.lastMsg = `${w.appName} #${w.seq}: 応答なし（ネイティブ上部露出・最小/最大/閉アニメ遮断）`;
+      renderAll();
+    }
+
+    function recoverFromHang(targetId) {
+      const active = getWin(targetId) || getActiveWin();
+      const targetWins = active && active.hangMode !== 'none'
+        ? [active]
+        : state.windows.filter((w) => w.status !== 'closed' && w.hangMode !== 'none');
+
+      if (!targetWins.length) {
+        state.lastMsg = '応答なし状態のウィンドウはありません';
+        renderAll();
+        return;
+      }
+
+      clearTimeout(state.werTimeout);
+      clearInterval(state.werInterval);
+      state.werTimeout = null;
+      state.werInterval = null;
+      state.werTargetId = null;
+      state.nrTargetId = null;
+      nrModal.classList.remove('is-open');
+      werModal.classList.remove('is-open');
+
+      targetWins.forEach((w) => {
+        w.hangMode = 'none';
+        w.isFrosted = false;
+        w.tapCount = 0;
+        w.lastTapTime = 0;
+        stopAnim(w);
+      });
+
+      const primary = targetWins[0];
+      if (primary.status === 'open') {
+        primary.z = Math.max(BASE_WIN_Z + 1, ++zCounter);
+        state.activeId = primary.id;
+      }
+
+      state.lastMsg = targetWins.length === 1
+        ? `${primary.appName} #${primary.seq} を応答ありに戻しました`
+        : `${targetWins.length}件のウィンドウを応答ありに戻しました`;
+      renderAll();
+    }
+
+    function handleFrozenTap(id) {
+      const w = getWin(id);
+      if (!w || w.hangMode === 'none') return;
+      const now = performance.now();
+      w.tapCount = (w.lastTapTime > 0 && now - w.lastTapTime <= 1800) ? w.tapCount + 1 : 1;
+      w.lastTapTime = now;
+
+      if (w.tapCount >= 4) {
+        forceCloseWin(id, '4回連続タップで強制終了しました');
+        return;
+      }
+
+      w.isFrosted = true;
+      state.nrTargetId = w.id;
+      state.lastMsg = `${w.appName} #${w.seq} が白く曇りました（あと${4 - w.tapCount}回タップで即強制終了）`;
+      renderAll();
+
+      document.getElementById('nrDlgTitle').textContent = `${w.appName} #${w.seq}`;
+      document.getElementById('nrDlgHeadline').textContent = `${w.appName}は応答していません。`;
+      nrModal.classList.add('is-open');
+    }
+
+    function waitHungWindow() {
+      nrModal.classList.remove('is-open');
+      const w = getWin(state.nrTargetId);
+      state.nrTargetId = null;
+      if (w) state.lastMsg = `${w.appName} #${w.seq} の応答を待機中`;
+      renderAll();
+    }
+
+    function endHungWindow() {
+      nrModal.classList.remove('is-open');
+      const w = getWin(state.nrTargetId);
+      state.nrTargetId = null;
+      if (!w) return;
+
+      clearTimeout(state.werTimeout);
+      clearInterval(state.werInterval);
+      state.werTargetId = w.id;
+      let sec = 10;
+      document.getElementById('werDlgTitle').textContent = `${w.appName} #${w.seq}`;
+      document.getElementById('werDlgDesc').textContent = `${w.appName} の問題に関する情報を収集しています...`;
+      document.getElementById('werCountdown').textContent = `残り ${sec} 秒で自動終了`;
+      werModal.classList.add('is-open');
+      state.lastMsg = 'Windowsの問題をMicrosoftに報告中（10秒）...';
+      renderAll();
+
+      state.werInterval = setInterval(() => {
+        sec = Math.max(0, sec - 1);
+        document.getElementById('werCountdown').textContent = `残り ${sec} 秒で自動終了`;
+      }, 1000);
+
+      state.werTimeout = setTimeout(finishWerNow, 10000);
+    }
+
+    function finishWerNow() {
+      clearTimeout(state.werTimeout);
+      clearInterval(state.werInterval);
+      werModal.classList.remove('is-open');
+      const targetId = state.werTargetId;
+      state.werTargetId = null;
+      if (targetId) closeWin(targetId);
+    }
+
+    function forceCloseWin(id, msg) {
+      nrModal.classList.remove('is-open');
+      state.nrTargetId = null;
+      state.lastMsg = msg;
+      closeWin(id);
+    }
+
+    function stopAnim(w) {
+      if (!w) return;
+      if (w.rafId) {
+        cancelAnimationFrame(w.rafId);
+        w.rafId = null;
+      }
+      w.isAnimHide = false;
+      const el = document.getElementById(w.id);
+      if (el) {
+        el.style.opacity = '1';
+        el.style.transform = '';
+        el.style.borderRadius = '';
+      }
+    }
+
+    function animOpen(w) {
+      stopAnim(w);
+      const el = ensureEl(w);
+      const t0 = performance.now();
+      el.style.display = 'flex';
+      function step(now) {
+        const p = Math.min(1, (now - t0) / 210);
+        const e = easeOut(p);
+        el.style.opacity = String(e);
+        el.style.top = `${(w.y + 14 * (1 - e)).toFixed(1)}px`;
+        el.style.transform = `scale(${(0.94 + 0.06 * e).toFixed(4)})`;
+        if (p < 1) w.rafId = requestAnimationFrame(step);
+        else {
+          w.rafId = null;
+          el.style.opacity = '1';
+          el.style.transform = '';
+          renderWin(w);
+        }
+      }
+      w.rafId = requestAnimationFrame(step);
+    }
+
+    function animBounds(w, from, to, rFrom, rTo) {
+      stopAnim(w);
+      if (w.hangMode !== 'none') {
+        renderWin(w);
+        return;
+      }
+      const el = ensureEl(w);
+      const t0 = performance.now();
+      function step(now) {
+        const p = Math.min(1, (now - t0) / 220);
+        const e = easeOut(p);
+        el.style.left = `${(from.x + (to.x - from.x) * e).toFixed(1)}px`;
+        el.style.top = `${(from.y + (to.y - from.y) * e).toFixed(1)}px`;
+        el.style.width = `${(from.width + (to.width - from.width) * e).toFixed(1)}px`;
+        el.style.height = `${(from.height + (to.height - from.height) * e).toFixed(1)}px`;
+        el.style.borderRadius = `${(rFrom + (rTo - rFrom) * e).toFixed(1)}px`;
+        if (p < 1) w.rafId = requestAnimationFrame(step);
+        else {
+          w.rafId = null;
+          el.style.borderRadius = '';
+          renderWin(w);
+        }
+      }
+      w.rafId = requestAnimationFrame(step);
+    }
+
+    function animSnapBack(w, tx, ty) {
+      stopAnim(w);
+      if (w.hangMode !== 'none') {
+        w.x = tx;
+        w.y = ty;
+        w.restore = { x: tx, y: ty, width: w.width, height: w.height };
+        renderWin(w);
+        return;
+      }
+      const sx = w.x;
+      const sy = w.y;
+      const t0 = performance.now();
+      function step(now) {
+        const p = Math.min(1, (now - t0) / 200);
+        const e = easeOut(p);
+        w.x = sx + (tx - sx) * e;
+        w.y = sy + (ty - sy) * e;
+        renderWin(w);
+        if (p < 1) w.rafId = requestAnimationFrame(step);
+        else {
+          w.rafId = null;
+          w.x = tx;
+          w.y = ty;
+          w.restore = { x: tx, y: ty, width: w.width, height: w.height };
+          renderWin(w);
+        }
+      }
+      w.rafId = requestAnimationFrame(step);
+    }
+
+    function restoreWin(id) {
+      const w = getWin(id);
+      if (!w) return;
+      stopAnim(w);
+      closePopups();
+      if (w.status === 'minimized') {
+        w.status = 'open';
+        w.z = Math.max(BASE_WIN_Z + 1, ++zCounter);
+        state.activeId = w.id;
+        state.lastMsg = `${w.appName} #${w.seq} を復帰`;
+        renderAll();
+        if (w.hangMode === 'none') animOpen(w);
+      } else {
+        focusWin(w.id);
+      }
+    }
+
+    function minWin(id) {
+      const w = getWin(id) || getActiveWin();
+      if (!w || w.status !== 'open') return;
+      stopAnim(w);
+      closePopups();
+      if (w.snap === 'none') w.restore = { x: w.x, y: w.y, width: w.width, height: w.height };
+      const isFrozen = w.hangMode !== 'none';
+      const el = ensureEl(w);
+      const r = el.getBoundingClientRect();
+      w.isAnimHide = !isFrozen;
+      w.status = 'minimized';
+      if (state.activeId === w.id) {
+        const nxt = state.windows.filter((x) => x.status === 'open').sort((a, b) => b.z - a.z)[0];
+        state.activeId = nxt ? nxt.id : null;
+      }
+      state.lastMsg = `${w.appName} #${w.seq} を最小化${isFrozen ? '（応答なしのためアニメ遮断）' : ''}`;
+      renderAll();
+
+      if (isFrozen) return;
+
+      const t0 = performance.now();
+      const tx = window.innerWidth * 0.45;
+      const ty = window.innerHeight - TASKBAR_H - r.height * 0.7;
+      function step(now) {
+        const p = Math.min(1, (now - t0) / 200);
+        const e = easeIn(p);
+        el.style.left = `${(r.left + (tx - r.left) * e).toFixed(1)}px`;
+        el.style.top = `${(r.top + (ty - r.top) * e).toFixed(1)}px`;
+        el.style.width = `${(r.width * (1 - 0.25 * e)).toFixed(1)}px`;
+        el.style.height = `${(r.height * (1 - 0.25 * e)).toFixed(1)}px`;
+        el.style.opacity = String(1 - e);
+        if (p < 1) w.rafId = requestAnimationFrame(step);
+        else {
+          w.rafId = null;
+          w.isAnimHide = false;
+          el.style.opacity = '1';
+          renderAll();
+        }
+      }
+      w.rafId = requestAnimationFrame(step);
+    }
+
+    function closeWin(id) {
+      const w = getWin(id) || getActiveWin();
+      if (!w || w.status === 'closed') return;
+      stopAnim(w);
+      closePopups();
+      const wasMin = w.status === 'minimized';
+      const isFrozen = w.hangMode !== 'none';
+      w.status = 'closed';
+      if (state.activeId === w.id) {
+        const nxt = state.windows.filter((x) => x.status === 'open').sort((a, b) => b.z - a.z)[0];
+        state.activeId = nxt ? nxt.id : null;
+      }
+      if (!state.lastMsg.includes('強制終了')) {
+        state.lastMsg = `${w.appName} #${w.seq} を終了${isFrozen ? '（応答なしのためアニメ遮断）' : ''}`;
+      }
+      if (wasMin || isFrozen) {
+        w.hangMode = 'none';
+        w.isFrosted = false;
+        w.tapCount = 0;
+        renderAll();
+        return;
+      }
+
+      const el = ensureEl(w);
+      const r = el.getBoundingClientRect();
+      w.isAnimHide = true;
+      renderAll();
+
+      const t0 = performance.now();
+      function step(now) {
+        const p = Math.min(1, (now - t0) / 160);
+        const e = easeIn(p);
+        const sc = 1 - 0.07 * e;
+        el.style.left = `${(r.left + r.width * (1 - sc) * 0.5).toFixed(1)}px`;
+        el.style.top = `${(r.top + r.height * (1 - sc) * 0.5 + 10 * e).toFixed(1)}px`;
+        el.style.width = `${(r.width * sc).toFixed(1)}px`;
+        el.style.height = `${(r.height * sc).toFixed(1)}px`;
+        el.style.opacity = String(1 - e);
+        if (p < 1) w.rafId = requestAnimationFrame(step);
+        else {
+          w.rafId = null;
+          w.isAnimHide = false;
+          w.hangMode = 'none';
+          w.isFrosted = false;
+          w.tapCount = 0;
+          el.style.opacity = '1';
+          renderAll();
+        }
+      }
+      w.rafId = requestAnimationFrame(step);
+    }
+
+    function getSnapRect(mode) {
+      const vp = getVP();
+      const hw = Math.floor(vp.w / 2);
+      const hh = Math.floor(vp.h / 2);
+      const w60 = Math.floor(vp.w * 0.6);
+      const w3 = Math.floor(vp.w / 3);
+      const map = {
+        'maximized': { x: 0, y: 0, width: vp.w, height: vp.h },
+        'left-half': { x: 0, y: 0, width: hw, height: vp.h },
+        'right-half': { x: hw, y: 0, width: vp.w - hw, height: vp.h },
+        'left-60': { x: 0, y: 0, width: w60, height: vp.h },
+        'right-40': { x: w60, y: 0, width: vp.w - w60, height: vp.h },
+        'center-third': { x: w3, y: 0, width: w3, height: vp.h },
+        'top-left': { x: 0, y: 0, width: hw, height: hh },
+        'top-right': { x: hw, y: 0, width: vp.w - hw, height: hh },
+        'bottom-left': { x: 0, y: hh, width: hw, height: vp.h - hh },
+        'bottom-right': { x: hw, y: hh, width: vp.w - hw, height: vp.h - hh }
+      };
+      return map[mode] || null;
+    }
+
+    function applySnap(mode, label, targetId) {
+      const w = getWin(targetId || state.snapTargetId) || getActiveWin();
+      if (!w) return;
+      stopAnim(w);
+      closePopups();
+      const prev = { x: w.x, y: w.y, width: w.width, height: w.height };
+      const rFrom = w.snap !== 'none' ? 0 : 12;
+      if (w.snap === 'none') w.restore = { ...prev };
+      const rect = getSnapRect(mode);
+      if (!rect) return;
+      w.snap = mode;
+      w.x = rect.x;
+      w.y = rect.y;
+      w.width = Math.max(MIN_W, rect.width);
+      w.height = Math.max(MIN_H, rect.height);
+      w.z = Math.max(BASE_WIN_Z + 1, ++zCounter);
+      state.activeId = w.id;
+      state.lastMsg = label || `スナップ: ${mode}`;
+      renderAll();
+      animBounds(w, prev, rect, rFrom, 0);
+    }
+
+    function toggleMaxRestore(id) {
+      const w = getWin(id) || getActiveWin();
+      if (!w || w.status !== 'open') return;
+      stopAnim(w);
+      const prev = { x: w.x, y: w.y, width: w.width, height: w.height };
+      if (w.snap !== 'none') {
+        const vp = getVP();
+        const rb = w.restore;
+        w.snap = 'none';
+        w.width = Math.max(MIN_W, Math.min(rb.width, vp.w));
+        w.height = Math.max(MIN_H, Math.min(rb.height, vp.h));
+        w.x = Math.max(0, Math.min(vp.w - w.width, rb.x));
+        w.y = Math.max(0, Math.min(vp.h - w.height, rb.y));
+        state.lastMsg = `${w.appName} #${w.seq}: 元のサイズに戻す`;
+        renderAll();
+        animBounds(w, prev, { x: w.x, y: w.y, width: w.width, height: w.height }, 0, 12);
+      } else {
+        applySnap('maximized', `${w.appName} #${w.seq}: 最大化`, w.id);
+      }
+    }
+
+    function startDrag(e, id) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.target.closest('button')) return;
+      const w = getWin(id);
+      if (!w || w.status !== 'open') return;
+      focusWin(id);
+      closePopups();
+      stopAnim(w);
+
+      const wasSnap = w.snap !== 'none';
+      const origX = wasSnap ? w.restore.x : w.x;
+      const origY = wasSnap ? w.restore.y : w.y;
+      if (wasSnap) {
+        const vp = getVP();
+        w.snap = 'none';
+        w.width = Math.min(w.restore.width, vp.w);
+        w.height = Math.min(w.restore.height, vp.h);
+        w.x = Math.max(0, Math.min(vp.w - w.width, e.clientX - w.width * 0.35));
+        w.y = Math.max(0, e.clientY - 18);
+        renderWin(w);
+      }
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+      dragState = {
+        pid: e.pointerId,
+        id,
+        el: e.currentTarget,
+        ox: e.clientX - w.x,
+        oy: e.clientY - w.y,
+        origX,
+        origY,
+        zone: null
+      };
+    }
+
+    function startResize(e, id, dir) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const w = getWin(id);
+      if (!w || w.status !== 'open') return;
+      e.stopPropagation();
+      focusWin(id);
+      closePopups();
+      stopAnim(w);
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+      resizeState = {
+        pid: e.pointerId,
+        id,
+        el: e.currentTarget,
+        dir,
+        sx: e.clientX,
+        sy: e.clientY,
+        x: w.x,
+        y: w.y,
+        w: w.width,
+        h: w.height
+      };
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      if (dragState && e.pointerId === dragState.pid) {
+        const w = getWin(dragState.id);
+        if (!w) return;
+        w.x = e.clientX - dragState.ox;
+        w.y = e.clientY - dragState.oy;
+        const vp = getVP();
+        const L = e.clientX <= EDGE_PX;
+        const R = e.clientX >= vp.w - EDGE_PX;
+        const T = e.clientY <= EDGE_PX;
+        const B = e.clientY >= vp.h - EDGE_PX;
+        let z = null;
+        if (T && L) z = 'top-left';
+        else if (T && R) z = 'top-right';
+        else if (B && L) z = 'bottom-left';
+        else if (B && R) z = 'bottom-right';
+        else if (T) z = 'maximized';
+        else if (L) z = 'left-half';
+        else if (R) z = 'right-half';
+        dragState.zone = z;
+        const gr = z ? getSnapRect(z) : null;
+        if (gr) {
+          ghostEl.style.left = `${gr.x + 6}px`;
+          ghostEl.style.top = `${gr.y + 6}px`;
+          ghostEl.style.width = `${gr.width - 12}px`;
+          ghostEl.style.height = `${gr.height - 12}px`;
+          ghostEl.style.opacity = '1';
+        } else {
+          ghostEl.style.opacity = '0';
+        }
+        renderWin(w);
+        return;
+      }
+
+      if (resizeState && e.pointerId === resizeState.pid) {
+        const w = getWin(resizeState.id);
+        if (!w) return;
+        const dx = e.clientX - resizeState.sx;
+        const dy = e.clientY - resizeState.sy;
+        const d = resizeState.dir;
+        const vp = getVP();
+        let nx = resizeState.x;
+        let ny = resizeState.y;
+        let nw = resizeState.w;
+        let nh = resizeState.h;
+        if (d.includes('e')) nw = Math.max(MIN_W, resizeState.w + dx);
+        if (d.includes('s')) nh = Math.max(MIN_H, resizeState.h + dy);
+        if (d.includes('w')) {
+          const c = Math.min(dx, resizeState.w - MIN_W);
+          nx += c;
+          nw -= c;
+        }
+        if (d.includes('n')) {
+          const c = Math.min(dy, resizeState.h - MIN_H);
+          ny += c;
+          nh -= c;
+        }
+        if (ny < 0) {
+          if (d.includes('n')) nh = Math.max(MIN_H, nh + ny);
+          ny = 0;
+        }
+        if (ny + nh > vp.h) nh = Math.max(MIN_H, vp.h - ny);
+        w.snap = 'none';
+        w.x = nx;
+        w.y = ny;
+        w.width = nw;
+        w.height = nh;
+        w.restore = { x: nx, y: ny, width: nw, height: nh };
+        renderWin(w);
+      }
+    });
+
+    function endPointer(e) {
+      if (dragState && e.pointerId === dragState.pid) {
+        const ds = dragState;
+        dragState = null;
+        ghostEl.style.opacity = '0';
+        try { ds.el.releasePointerCapture(e.pointerId); } catch (_) {}
+        const w = getWin(ds.id);
+        if (!w) return;
+        const vp = getVP();
+        const pastTop = e.clientY <= 0 || w.y < -8;
+        const pastBot = e.clientY >= vp.h || w.y + w.height > vp.h + 12;
+        if (ds.zone && !pastTop) {
+          applySnap(ds.zone, `エアロスナップ: ${ds.zone}`, w.id);
+          return;
+        }
+        if (pastTop || pastBot) {
+          const rx = Math.max(0, Math.min(vp.w - w.width, ds.origX));
+          const ry = Math.max(0, Math.min(vp.h - w.height, ds.origY));
+          state.lastMsg = pastTop ? '上端リリース: 元位置へ復帰' : '下端リリース: 元位置へ復帰';
+          renderAll();
+          animSnapBack(w, rx, ry);
+          return;
+        }
+        w.x = Math.max(-(w.width - 80), Math.min(vp.w - 80, w.x));
+        w.y = Math.max(0, Math.min(vp.h - 40, w.y));
+        w.restore = { x: w.x, y: w.y, width: w.width, height: w.height };
+        renderAll();
+      }
+
+      if (resizeState && e.pointerId === resizeState.pid) {
+        const rs = resizeState;
+        resizeState = null;
+        try { rs.el.releasePointerCapture(e.pointerId); } catch (_) {}
+        renderAll();
+      }
+    }
+
+    window.addEventListener('pointerup', endPointer);
+    window.addEventListener('pointercancel', endPointer);
+
+    function toggleSnapPopup(force, id) {
+      const open = typeof force === 'boolean' ? force : !snapPopup.classList.contains('is-open');
+      if (!open) {
+        snapPopup.classList.remove('is-open');
+        state.snapTargetId = null;
+        return;
+      }
+      const w = getWin(id) || getActiveWin();
+      if (!w || w.status !== 'open' || w.hangMode !== 'none') return;
+      closeSysMenu();
+      hideTip();
+      state.snapTargetId = w.id;
+      const btn = document.getElementById(w.id)?.querySelector('[data-role="maxBtn"]');
+      const r = btn ? btn.getBoundingClientRect() : null;
+      const left = Math.max(8, Math.min(window.innerWidth - 288, r ? r.right - 280 : w.x + w.width - 280));
+      const top = Math.max(8, Math.min(window.innerHeight - 280, r ? r.bottom + 6 : w.y + 44));
+      snapPopup.style.left = `${Math.round(left)}px`;
+      snapPopup.style.top = `${Math.round(top)}px`;
+      snapPopup.classList.add('is-open');
+    }
+
+    function scheduleSnapClose() {
+      clearTimeout(snapCloseTimer);
+      snapCloseTimer = setTimeout(() => toggleSnapPopup(false), 220);
+    }
+
+    function openSysMenu(cx, cy, id) {
+      const w = getWin(id) || getActiveWin();
+      if (!w || w.status !== 'open') return;
+      focusWin(w.id);
+      toggleSnapPopup(false);
+      state.sysTargetId = w.id;
+      document.getElementById('smRestore').disabled = w.snap === 'none';
+      document.getElementById('smMove').disabled = w.snap === 'maximized';
+      document.getElementById('smSize').disabled = w.snap !== 'none';
+      document.getElementById('smMin').disabled = false;
+      document.getElementById('smMax').disabled = w.snap === 'maximized' || w.hangMode !== 'none';
+      sysMenu.style.left = `${Math.max(8, Math.min(window.innerWidth - 232, cx))}px`;
+      sysMenu.style.top = `${Math.max(8, Math.min(window.innerHeight - 250, cy))}px`;
+      sysMenu.classList.add('is-open');
+    }
+
+    function closeSysMenu() {
+      sysMenu.classList.remove('is-open');
+      state.sysTargetId = null;
+    }
+
+    function closePopups() {
+      closeSysMenu();
+      toggleSnapPopup(false);
+      hideTip();
+    }
+
+    function smAction(act) {
+      const id = state.sysTargetId;
+      closeSysMenu();
+      const w = getWin(id);
+      if (!w) return;
+      if (act === 'restore') toggleMaxRestore(id);
+      else if (act === 'move') {
+        w.snap = 'none';
+        w.x += 20;
+        w.y += 16;
+        renderAll();
+      } else if (act === 'size') {
+        w.snap = 'none';
+        w.width += 40;
+        w.height += 30;
+        renderAll();
+      } else if (act === 'min') minWin(id);
+      else if (act === 'max') applySnap('maximized', 'システム メニュー: 最大化', id);
+      else if (act === 'close') closeWin(id);
+    }
+
+    function showTip(el, cx, cy) {
+      const txt = el?.getAttribute('data-tip');
+      if (!txt) return;
+      tipTarget = el;
+      tipEl.textContent = txt;
+      tipEl.style.opacity = '1';
+      const r = el.getBoundingClientRect();
+      const tr = tipEl.getBoundingClientRect();
+      const left = Math.max(8, Math.min(window.innerWidth - tr.width - 8, typeof cx === 'number' ? cx + 10 : r.left));
+      const top = Math.max(8, Math.min(window.innerHeight - tr.height - 8, r.bottom + 6));
+      tipEl.style.left = `${Math.round(left)}px`;
+      tipEl.style.top = `${Math.round(top)}px`;
+    }
+
+    function hideTip() {
+      clearTimeout(tipTimer);
+      tipTarget = null;
+      tipEl.style.opacity = '0';
+    }
+
+    function bindTips(root) {
+      root.querySelectorAll('[data-tip]').forEach((el) => {
+        if (el.dataset.tb) return;
+        el.dataset.tb = '1';
+        el.addEventListener('pointerenter', (e) => {
+          if (e.pointerType === 'mouse') {
+            clearTimeout(tipTimer);
+            tipTimer = setTimeout(() => showTip(el, e.clientX, e.clientY), 420);
+          }
+        });
+        el.addEventListener('pointerdown', hideTip);
+        el.addEventListener('pointerleave', hideTip);
+      });
+    }
+
+    window.addEventListener('pointerdown', (e) => {
+      if (snapPopup.classList.contains('is-open') && !snapPopup.contains(e.target) && !e.target.closest('[data-role="maxBtn"]')) {
+        toggleSnapPopup(false);
+      }
+      if (sysMenu.classList.contains('is-open') && !sysMenu.contains(e.target) && !e.target.closest('[data-role="sysIcon"]')) {
+        closeSysMenu();
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (nrModal.classList.contains('is-open')) waitHungWindow();
+        else closePopups();
+      } else if (e.altKey && e.code === 'Space') {
+        const w = getActiveWin();
+        if (w) {
+          e.preventDefault();
+          openSysMenu(w.x + 12, w.y + 38, w.id);
+        }
+      }
+    });
+
+    function updateClock() {
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      document.getElementById('tbClock').innerHTML = `${p(d.getHours())}:${p(d.getMinutes())}<br>${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`;
+    }
+
+    bindTips(document);
+    updateClock();
+    setInterval(updateClock, 15000);
+    const first = createWin(false);
+    state.windows.push(first);
+    state.activeId = first.id;
+    renderAll();
+  </script>
+</body>
+</html>
